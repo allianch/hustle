@@ -1,19 +1,26 @@
 <!DOCTYPE html>
 <html lang="ru">
+
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <title>Alliance Media — Studio</title>
+  <meta name="viewport"
+    content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>Alliance Media — Переход в студию...</title>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <style>
-    * { box-sizing: border-box; margin: 0; padding: 0; }
-    html, body {
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html,
+    body {
       width: 100%;
       height: 100%;
       min-height: 100vh;
       overflow: hidden;
       overscroll-behavior: none;
-      touch-action: none;
       background: #07080c;
       color: #f3f5fa;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
@@ -23,6 +30,7 @@
       padding: 24px;
       text-align: center;
     }
+
     .card {
       width: 100%;
       max-width: 340px;
@@ -32,6 +40,7 @@
       padding: 24px 20px;
       box-shadow: 0 18px 40px rgba(0, 0, 0, 0.45);
     }
+
     .spin {
       width: 34px;
       height: 34px;
@@ -41,9 +50,25 @@
       border-top-color: #00e5ff;
       animation: sp 0.8s linear infinite;
     }
-    @keyframes sp { to { transform: rotate(360deg); } }
-    h1 { font-size: 16px; font-weight: 700; margin-bottom: 8px; }
-    p { font-size: 13px; color: #94a3b8; line-height: 1.45; }
+
+    @keyframes sp {
+      to {
+        transform: rotate(360deg);
+      }
+    }
+
+    h1 {
+      font-size: 16px;
+      font-weight: 700;
+      margin-bottom: 8px;
+    }
+
+    p {
+      font-size: 13px;
+      color: #94a3b8;
+      line-height: 1.45;
+    }
+
     .btn {
       display: none;
       margin: 16px auto 0;
@@ -59,6 +84,7 @@
     }
   </style>
 </head>
+
 <body>
   <div class="card">
     <div class="spin" id="spin"></div>
@@ -70,7 +96,8 @@
   <script>
     (() => {
       "use strict";
-      const DEFAULT_GIST_ID = "28cc9da0a82e8e1c1c73e0c6286499b1";
+      // Постоянный URL чтения KV (например, Firebase Realtime Database *.firebaseio.com/vortex_tunnel.json)
+      const DEFAULT_KV_URL = "";
       const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
 
       function enforceFullscreen() {
@@ -88,6 +115,12 @@
         tg.onEvent("viewportChanged", enforceFullscreen);
       }
 
+      let retryTimer = null;
+      function scheduleAutoRetry() {
+        if (retryTimer) clearTimeout(retryTimer);
+        retryTimer = setTimeout(() => { connectStudio(); }, 6000);
+      }
+
       function showOffline(msg) {
         const sp = document.getElementById("spin");
         const ttl = document.getElementById("ttl");
@@ -95,8 +128,9 @@
         const btn = document.getElementById("retryBtn");
         if (sp) sp.style.display = "none";
         if (ttl) ttl.textContent = "Сервер сейчас на паузе";
-        if (sub) sub.textContent = msg || "Возможно, отключили свет или интернет. Попробуйте через пару минут.";
+        if (sub) sub.textContent = (msg || "Нет связи с сервером. Попробуйте через пару минут.") + " Автоповтор каждые 6с...";
         if (btn) btn.style.display = "block";
+        scheduleAutoRetry();
       }
 
       async function fetchWithTimeout(url, ms) {
@@ -109,7 +143,21 @@
         }
       }
 
+      function addTsParam(url) {
+        const sep = url.includes("?") ? "&" : "?";
+        return `${url}${sep}t=${Date.now()}`;
+      }
+
+      async function fetchApiBaseFromKv(kvUrl) {
+        const res = await fetchWithTimeout(addTsParam(kvUrl), 5500);
+        if (!res.ok) throw new Error("KV HTTP " + res.status);
+        const data = await res.json();
+        const rec = (data && data.record && typeof data.record === "object") ? data.record : data;
+        return String((rec && rec.url) || "").trim().replace(/\/+$/, "");
+      }
+
       async function connectStudio() {
+        if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
         enforceFullscreen();
         const sp = document.getElementById("spin");
         const btn = document.getElementById("retryBtn");
@@ -118,46 +166,42 @@
         if (sp) sp.style.display = "block";
         if (btn) btn.style.display = "none";
         if (ttl) ttl.textContent = "Подключаемся к студии...";
-        if (sub) sub.textContent = "Проверяем адрес сервера";
+        if (sub) sub.textContent = "Ищем активный сервер";
 
         const params = new URLSearchParams(window.location.search);
-        const gistId = (params.get("g") || DEFAULT_GIST_ID || "").trim();
+        const kvUrl = (params.get("kv") || DEFAULT_KV_URL || "").trim();
+
         let utParam = (params.get("ut") || "").trim();
         try {
           if (utParam) localStorage.setItem("vortex_user_token", utParam);
           else utParam = (localStorage.getItem("vortex_user_token") || "").trim();
         } catch (e) { }
 
-        if (!gistId) {
-          showOffline("Не задан Gist ID для подключения.");
+        if (!kvUrl || !kvUrl.startsWith("https://")) {
+          showOffline("Не задан REMIX_KV_URL для подключения.");
           return;
         }
 
         try {
-          const gRes = await fetchWithTimeout(`https://api.github.com/gists/${encodeURIComponent(gistId)}?t=${Date.now()}`, 5000);
-          if (!gRes.ok) throw new Error("Gist HTTP " + gRes.status);
-          const gJson = await gRes.json();
-          const files = gJson.files || {};
-          const fileObj = files["vortex_api.json"] || Object.values(files)[0];
-          const cfg = fileObj && fileObj.content ? JSON.parse(fileObj.content) : {};
-          const apiBase = String(cfg.url || "").trim().replace(/\/+$/, "");
+          const apiBase = await fetchApiBaseFromKv(kvUrl);
           if (!apiBase.startsWith("https://")) {
             showOffline("Сервер сейчас выключен. Попробуйте чуть позже.");
             return;
           }
 
           if (sub) sub.textContent = "Загружаем студию...";
-          const htmlRes = await fetchWithTimeout(`${apiBase}/mobile?embed=1&t=${Date.now()}`, 8000);
+          const htmlRes = await fetchWithTimeout(`${apiBase}/mobile?embed=1&t=${Date.now()}`, 9000);
           if (!htmlRes.ok) throw new Error("Mobile HTTP " + htmlRes.status);
           let rawHtml = await htmlRes.text();
-          // Оставляем origin allianch.github.io (иначе iOS WKWebView отключает TelegramWebviewProxy: close/haptics/expand/swipes)
-          rawHtml = rawHtml.replace(/<script\s+src="https:\/\/telegram\.org\/js\/telegram-web-app\.js"><\/script>/i, "");
 
+          // Оставляем origin прокладки (иначе iOS WKWebView отключает TelegramWebviewProxy)
+          rawHtml = rawHtml.replace(/<script\s+src="https:\/\/telegram\.org\/js\/telegram-web-app\.js"><\/script>/i, "");
           const bootCfg = {
             apiBase,
             initData: (tg && tg.initData) ? tg.initData : "",
             userToken: utParam,
             videoUrl: (params.get("url") || "").trim(),
+            creativeId: (params.get("creative_id") || "").trim(),
           };
           const bootScript = `<script>window.__VORTEX_BOOT__=${JSON.stringify(bootCfg).replace(/</g, "\\u003c")};<` + `/script>`;
           const patchedHtml = rawHtml.includes("<head>")
@@ -182,4 +226,5 @@
     })();
   </script>
 </body>
+
 </html>
