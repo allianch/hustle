@@ -170,6 +170,13 @@
 
         const params = new URLSearchParams(window.location.search);
         const kvUrl = (params.get("kv") || DEFAULT_KV_URL || "").trim();
+        const appMode = (params.get("mode") || "").trim().toLowerCase();
+        const isCreativesMode = appMode === "creatives";
+
+        if (isCreativesMode) {
+          if (ttl) ttl.textContent = "Открываем готовые креативы...";
+          if (sub) sub.textContent = "Подключаемся к серверу";
+        }
 
         let utParam = (params.get("ut") || "").trim();
         try {
@@ -189,9 +196,10 @@
             return;
           }
 
-          if (sub) sub.textContent = "Загружаем студию...";
-          const htmlRes = await fetchWithTimeout(`${apiBase}/mobile?embed=1&t=${Date.now()}`, 9000);
-          if (!htmlRes.ok) throw new Error("Mobile HTTP " + htmlRes.status);
+          if (sub) sub.textContent = isCreativesMode ? "Загружаем ленту креативов..." : "Загружаем студию...";
+          const targetEndpoint = isCreativesMode ? "/creatives" : "/mobile";
+          const htmlRes = await fetchWithTimeout(`${apiBase}${targetEndpoint}?embed=1&t=${Date.now()}`, 9000);
+          if (!htmlRes.ok) throw new Error("App HTTP " + htmlRes.status);
           let rawHtml = await htmlRes.text();
 
           // Оставляем origin прокладки (иначе iOS WKWebView отключает TelegramWebviewProxy)
@@ -202,6 +210,8 @@
             userToken: utParam,
             videoUrl: (params.get("url") || "").trim(),
             creativeId: (params.get("creative_id") || "").trim(),
+            initialTag: (params.get("tag") || "").trim(),
+            mode: appMode,
           };
           const bootScript = `<script>window.__VORTEX_BOOT__=${JSON.stringify(bootCfg).replace(/</g, "\\u003c")};<` + `/script>`;
           const patchedHtml = rawHtml.includes("<head>")
